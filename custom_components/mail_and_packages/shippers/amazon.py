@@ -14,6 +14,7 @@ import anyio
 import dateparser
 import homeassistant.helpers.config_validation as cv
 from aioimaplib import IMAP4_SSL
+from homeassistant.util import dt as dt_util
 
 from custom_components.mail_and_packages import const
 from custom_components.mail_and_packages.const import (
@@ -282,7 +283,16 @@ class AmazonShipper(Shipper):
         if not date_str:
             return None
         parsed = await self.hass.async_add_executor_job(dateparser.parse, date_str)
-        return parsed.date() if parsed else None
+        if not parsed:
+            return None
+        # ``Date:`` headers are normally UTC and dateparser preserves that
+        # offset rather than converting. Compare in Home Assistant's local
+        # timezone instead: at UTC+n a mail received in the local morning
+        # carries the previous UTC date and would never equal get_today(),
+        # so every "Out for delivery" notice was silently discarded.
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(dt_util.DEFAULT_TIME_ZONE)
+        return parsed.date()
 
     def _handle_delivered_email(self, subject: str, body: str | None, ctx: dict):
         """Handle an Amazon 'delivered' email."""
