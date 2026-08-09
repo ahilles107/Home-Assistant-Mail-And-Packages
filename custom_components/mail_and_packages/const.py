@@ -767,7 +767,13 @@ SENSOR_DATA = {
         "subject": ["is on its way", "is coming today"],
     },
     "auspost_packages": {},
-    "auspost_tracking": {"pattern": ["\\d{7,10,12}|[A-Za-z]{2}[0-9]{9}AU "]},
+    # AusPost and StarTrack render the id as "Tracking number: <strong>ID</strong>".
+    # The previous pattern matched nothing: "{7,10,12}" is not a valid quantifier
+    # (re treats it as a literal) and the second branch required a trailing space.
+    # With no id extracted the count falls back to the number of matching emails,
+    # so one parcel with both an "on its way" and a "coming today" notice counted
+    # twice and could never be deduplicated against its "delivered" mail.
+    "auspost_tracking": {"pattern": ["(?<=<strong>)[A-Z0-9]{8,15}(?=</strong>)"]},
     # Evri
     "evri_delivered": {
         "email": ["do-not-reply@evri.com"],
