@@ -1223,6 +1223,10 @@ async def test_amazon_de_emails(hass):
 @pytest.mark.asyncio
 async def test_amazon_de_versendet_ankunft_emails(hass):
     """Test amazon.de emails using Versendet subject and Ankunft arrival wording."""
+    # The fixture defaults to US/Pacific, where this mail's 03:19 +0200 stamp
+    # falls on the previous day and so cannot match the mocked get_today().
+    # Align the instance timezone with the domain the mail comes from.
+    await hass.config.async_set_time_zone("Europe/Berlin")
     shipper = AmazonShipper(
         hass,
         {
@@ -1346,3 +1350,52 @@ async def test_amazon_delivering_no_order_id_no_arrival_date(hass):
         res = await shipper.process(mock_account, "today", "amazon_delivering")
         assert res["amazon_delivering"] == 1
         assert res["amazon_delivering_order"] == []
+
+
+@pytest.mark.asyncio
+async def test_amazon_ofd_email_dated_previous_utc_day(hass):
+    """An OFD mail sent late UTC still counts on the local day it arrives.
+
+    Amazon AU dispatches around 07:00 local, which at UTC+10 carries a "Date:"
+    header from the previous UTC day. Reading that header without converting to
+    the instance timezone drops every such notice.
+    """
+    await hass.config.async_set_time_zone("Australia/Sydney")
+    shipper = AmazonShipper(
+        hass,
+        {
+            "amazon_fwds": "",
+            "amazon_domain": "amazon.com.au",
+        },
+    )
+    mock_account = AsyncMock()
+
+    with (
+        patch(
+            "custom_components.mail_and_packages.shippers.amazon.get_today",
+            return_value=datetime.date(2026, 8, 10),
+        ),
+        patch(
+            "custom_components.mail_and_packages.utils.amazon.email_search",
+            new_callable=AsyncMock,
+            return_value=("OK", [b"1"]),
+        ),
+        patch(
+            "custom_components.mail_and_packages.shippers.amazon.email_fetch",
+            new_callable=AsyncMock,
+        ) as mock_fetch,
+    ):
+        # 21:06 UTC on 9 Aug is 07:06 on 10 Aug in Sydney.
+        content = (
+            b"Subject: Out for delivery: Standard Water Filter\n"
+            b"Date: Sun, 9 Aug 2026 21:06:34 +0000\n"
+            b"Content-Type: text/plain\n\n"
+            b"Your package is out for delivery!\n"
+            b"Arriving today\n"
+            b"Order # 249-5960335-0103000"
+        )
+        mock_fetch.return_value = ("OK", [b"RFC822", content])
+
+        result = await shipper.process(mock_account, "today", "amazon_delivering")
+        assert result["amazon_delivering"] == 1
+        assert result["amazon_delivering_order"] == ["249-5960335-0103000"]
